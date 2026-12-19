@@ -7,8 +7,8 @@ Needs Ubuntu (or any GNOME desktop with systemd) and `python3`, which Ubuntu shi
 ## Install
 
 ```sh
-git clone https://github.com/cpcwood/random-things.git ~/random-things
-cd ~/random-things/bing-wallpaper
+git clone https://github.com/cpcwood/misc.git ~/misc
+cd ~/misc/bing-wallpaper
 
 install -Dm755 daily-wallpaper.py ~/.local/bin/daily-wallpaper
 install -Dm644 -t ~/.config/systemd/user daily-wallpaper.service daily-wallpaper.timer
@@ -32,7 +32,7 @@ journalctl --user -u daily-wallpaper.service
 ## Update
 
 ```sh
-cd ~/random-things && git pull
+cd ~/misc && git pull
 ```
 
 Then rerun the two `install` lines and `systemctl --user daemon-reload`.

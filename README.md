@@ -1,6 +1,6 @@
-# random-things
+# misc
 
-Small standalone scripts. Each folder has its own README.
+Small standalone tools and odds and ends. Each folder has its own README.
 
 | Folder | What it does |
 |---|---|
