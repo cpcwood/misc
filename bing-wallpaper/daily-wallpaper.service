@@ -1,0 +1,6 @@
+[Unit]
+Description=Set the Bing image of the day as the GNOME wallpaper
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/daily-wallpaper
