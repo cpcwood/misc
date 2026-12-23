@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Set the Bing image of the day as the GNOME wallpaper."""
+"""Set the Bing image of the day as the GNOME or macOS wallpaper."""
 
+import datetime
 import json
+import os
+import plistlib
 import re
 import subprocess
 import sys
@@ -14,6 +17,19 @@ KEEP = 30
 MAX_BYTES = 30_000_000
 DIR = Path.home() / "Pictures" / "Bing"
 API = f"https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt={MARKET}"
+MAC_STORE = Path.home() / "Library/Application Support/com.apple.wallpaper/Store/Index.plist"
+
+# NSWorkspace via JXA rather than "tell System Events", which needs an Automation (TCC) grant
+MAC_SET_DESKTOP = """
+ObjC.import("AppKit");
+function run(argv) {
+  const url = $.NSURL.fileURLWithPath(argv[0]);
+  const screens = $.NSScreen.screens;
+  for (let i = 0; i < screens.count; i++) {
+    $.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(url, screens.objectAtIndex(i), $({}), null);
+  }
+}
+"""
 
 
 def fail(message):
@@ -56,7 +72,70 @@ def download(meta):
     return image
 
 
+def mac_desktops(node):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "Desktop" and isinstance(value, dict) and "Content" in value:
+                yield value
+            else:
+                yield from mac_desktops(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from mac_desktops(value)
+
+
+def mac_desktop_url(desktop):
+    try:
+        return plistlib.loads(desktop["Content"]["Choices"][0]["Configuration"])["url"]["relative"]
+    except Exception:
+        return None
+
+
+def sync_mac_spaces(image):
+    target = image.as_uri()
+    with MAC_STORE.open("rb") as f:
+        index = plistlib.load(f)
+
+    found = list(mac_desktops(index))
+    if not found:
+        raise RuntimeError(f"no Desktop entries in {MAC_STORE}")
+    stale = [d for d in found if mac_desktop_url(d) != target]
+    if not stale:
+        return
+
+    config = plistlib.dumps({"type": "imageFile", "url": {"relative": target}}, fmt=plistlib.FMT_BINARY)
+    now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    for d in stale:
+        d["Content"]["Choices"] = [
+            {"Provider": "com.apple.wallpaper.choice.image", "Files": [], "Configuration": config}
+        ]
+        d["Content"]["Shuffle"] = "$null"
+        d["LastSet"] = now
+
+    tmp = MAC_STORE.with_name(MAC_STORE.name + ".tmp")
+    with tmp.open("wb") as f:
+        plistlib.dump(index, f, fmt=plistlib.FMT_BINARY)
+    os.replace(tmp, MAC_STORE)
+    subprocess.run(["/usr/bin/killall", "WallpaperAgent"], check=False)
+    print(f"daily-wallpaper: updated {len(stale)} of {len(found)} wallpaper entries")
+
+
+def set_mac_wallpaper(image):
+    subprocess.run(
+        ["/usr/bin/osascript", "-l", "JavaScript", "-e", MAC_SET_DESKTOP, str(image)],
+        check=True,
+    )
+    # NSWorkspace only reaches the active Space, so per-Space entries in WallpaperAgent's store keep old images
+    try:
+        sync_mac_spaces(image)
+    except Exception as error:
+        print(f"daily-wallpaper: could not sync per-Space wallpapers: {error}", file=sys.stderr)
+
+
 def set_wallpaper(image):
+    if sys.platform == "darwin":
+        set_mac_wallpaper(image)
+        return
     for key in ("picture-uri", "picture-uri-dark"):
         subprocess.run(
             ["gsettings", "set", "org.gnome.desktop.background", key, image.as_uri()],
